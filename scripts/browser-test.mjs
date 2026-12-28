@@ -361,7 +361,7 @@ try {
     .fill("Browser test device");
   await page
     .locator("#entity-form button")
-    .filter({ hasText: "Apply" })
+    .filter({ hasText: "Add item" })
     .click();
   await page.locator("#save-document").click();
   await page.waitForFunction(
@@ -388,7 +388,9 @@ try {
     .locator(".tree-row")
     .filter({ hasText: "Browser test device" })
     .click();
+  await page.locator("#inspector [data-edit-item]").click();
   await page.locator("#delete-entity").click();
+  await page.locator("#remove-item").click();
   await page.locator("#save-document").click();
   await page.waitForFunction(
     () =>
@@ -448,6 +450,14 @@ try {
     path: "work/offline-viewer.png",
     fullPage: true,
   });
+  await exported.locator("#to-list").click();
+  await exported.locator("#list-query").fill("name:router");
+  await exported.locator('[data-check="router"]').check();
+  assert.equal(await exported.locator('[data-list="add"]').isVisible(), false);
+  assert.equal(await exported.locator("[data-edit-item]").count(), 0);
+  await exported.locator('[data-list="diagram"]').click();
+  assert.equal(await exported.locator('.node[data-id="router"]').count(), 1);
+  assert.deepEqual(requests, []);
   await context.close();
   await page.screenshot({ path: "work/app.png", fullPage: true });
   for (const v of await (await page.request.get(`${base}api/views`)).json()) {

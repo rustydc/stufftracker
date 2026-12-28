@@ -39,10 +39,15 @@ automation. Subsequent boots preserve your data.
 - Click a card or a tree row to inspect it. Use a space's +/− button or double-click
   its card to collapse/expand. Collapse and layer toggles preserve all positions.
 - Toggle power, network, water, and automation layers independently.
-- Use **+** in the inventory sidebar to add a child of the selected thing. Apply
-  name/type/parent edits in the inspector, or add a directed or undirected
-  connection. Multiple targets make a hyperedge. Delete removes a subtree and
-  prunes affected endpoints. **Save changes** commits inventory edits to SQLite.
+- **Add item** opens a form for the name, type and location. It starts inside
+  the selected space or alongside a selected device. **Add inside** and the
+  diagram sidebar's **+** always start inside the selection. Choose **Top
+  level** to create another root. Cancelling leaves the inventory untouched.
+- **Edit item** renames, changes type or moves the selection. Deleting an
+  item asks for confirmation and shows how many items and connections are
+  affected. **Save changes** commits pending edits to SQLite.
+- Use **Add a connection** in the inspector to link endpoints. Choose a
+  direction or undirected peers. Multiple targets make a hyperedge.
 - **Details.** **Edit details** adds key/value details to a thing: text (an IP
   address, a model or serial number), a link for more information, or a file
   (a photo, a PDF manual) uploaded from your device. They show in the
@@ -76,9 +81,14 @@ automation. Subsequent boots preserve your data.
   Outline links show their document's title and open it. Status loads after
   the page draws and refreshes every 15 seconds; it never delays drawing or
   layout. Everyone who can open StuffTracker sees it.
-- **The list (home screen).** StuffTracker opens on a list, not a diagram:
-  every space and thing as a tree you fold and unfold, with a live status
-  pill and the first details of each row. Nothing is laid out until you ask.
+- **Inventory** opens as a tree with live status, details and previews of
+  contents or connection layers. Up to 24 items open fully expanded. Larger
+  inventories show the roots and their immediate children. Use **Expand all**
+  or **Collapse all** to change the whole tree.
+- **Search** with **/** and filter by type using **All types**. The **?**
+  button shows examples. Press **Down** to focus the first match, use the
+  arrow keys to navigate, **Space** to check a row and **Enter** to inspect
+  it. **Escape** in the search field clears the filters.
   Type in the filter box to narrow it, all terms must hold: plain words
   search everything; `key:value` searches a detail whose key starts with
   `key` (`ip:192.168`, `model:us8`), `key=value` matches exactly, `has:key`
@@ -87,7 +97,9 @@ automation. Subsequent boots preserve your data.
   say; `-` in front means "not", and quotes keep spaces together
   (`"IP address":10.0`). Matches show inside their (dimmed) spaces. Each row
   has a checkbox, and checks stay as you change the query, so you can
-  gather things with several queries; **Diagram N →** draws just the
+  gather things with several queries. **Review checked** shows all your
+  checks together. **Back to results** restores the query and type filter.
+  **Diagram N →** draws just the
   checked things (inside their spaces), with the usual hops and direction
   controls. **☰ List** comes back, checks intact. A trace ("What feeds this", "Show
   only this", a filter, picked things or a saved view with a focus) opens as
@@ -95,7 +107,7 @@ automation. Subsequent boots preserve your data.
   it shows and diagrams them, **＋ Add to checked** adds them to the checks
   and diagrams the lot, and **↩ Back** returns to where you were (the list
   or the previous diagram). A diagram of your checks, or a saved view, opens
-  without the bar; **☰ List** in the toolbar goes back. **Everything** draws the
+  without the bar. **☰ List** in the toolbar goes back. **Diagram all** draws the
   whole inventory, and choosing a saved view opens it. A detail's key or ⧉
   button filters the list. Open `#everything` to start on the full diagram.
 - **Flat diagrams, areas optional.** Diagrams are flat by default: every
@@ -177,8 +189,9 @@ On narrow screens (phones) the inspector column is hidden. Tap a thing to open
 its details in a bottom sheet: show only it, trace what feeds it or what it
 feeds, toggle its physical layout, and read its port schedule and connections.
 **Select** (beside the zoom controls) turns taps into picks and a drag into a
-lasso, for **Show only these**. Editing inventory and ports needs a desktop
-viewport.
+lasso, for **Show only these**. On a writable share you can add, edit, move,
+delete and save items from a phone. Use the desktop inspector to edit details,
+connections and ports.
 
 ## Darude grain
 

@@ -146,7 +146,7 @@ let doc: DocumentData,
   revision = 0;
 let offline = false,
   writable = false,
-  selected = "kitchen",
+  selected = "",
   dirty = false,
   savedViews: SavedView[] = [],
   current: Layout;
@@ -158,7 +158,6 @@ let picked = new Set<string>();
 let mode: "list" | "diagram" = "list";
 // Checked in the list, kept as the query changes, for "Diagram these".
 const checked = new Set<string>();
-let listQuery = "";
 const listOpen = new Set<string>();
 let camera = { x: 0, y: 0, scale: 1 },
   first = true;
@@ -242,6 +241,8 @@ function setFocus(focus: Focus | null, trace = false) {
   traceOpen = trace;
   if (!trace) before = null;
   mode = "diagram";
+  sheetTarget = null;
+  sheetId = null;
   if (focus) view.focus = focus;
   else delete view.focus;
   picked.clear();
@@ -1013,18 +1014,18 @@ function render() {
   const listing = mode === "list";
   $("app").classList.toggle("list-mode", listing);
   $("list").hidden = !listing;
-  document.querySelector(".canvas-toolbar .eyebrow")!.textContent = listing
-    ? "INVENTORY"
-    : "SPATIAL WORKSPACE";
   document.querySelector(".canvas-toolbar h1")!.textContent = listing
-    ? "Your stuff"
-    : "House connections";
+    ? "Inventory"
+    : "Connections";
+  $("everything").hidden = !listing;
+  $("views").hidden = (listing || !writable) && !savedViews.length;
   if (listing) {
     renderList();
     renderLayers();
     renderInspector();
     renderSheet();
-    $<HTMLButtonElement>("save-document").disabled = !writable || !dirty;
+    $<HTMLButtonElement>("save-document").disabled =
+      !writable || saving || !dirty;
     $("counts").textContent =
       `${doc.entities.length} things · ${doc.connections.length} connections`;
     $("counts").classList.remove("error");
@@ -1043,7 +1044,8 @@ function render() {
   renderBars();
   renderSheet();
 
-  $<HTMLButtonElement>("save-document").disabled = !writable || !dirty;
+  $<HTMLButtonElement>("save-document").disabled =
+    !writable || saving || !dirty;
   if (first) {
     first = false;
     fit();
@@ -1325,7 +1327,7 @@ function renderTree() {
     for (const e of doc.entities.filter((e) => e.parent === parent)) {
       const children = doc.entities.some((n) => n.parent === e.id);
       if (!query || searchText(e).includes(query))
-        html += `<div class="tree-row ${selected === e.id ? "selected" : ""}" data-select="${esc(e.id)}" style="padding-left:${depth * 13 + 3}px"><button data-fold="${esc(e.id)}" ${children ? "" : "disabled"} aria-label="Toggle ${esc(e.name)}">${children ? (view.collapsed.includes(e.id) ? "▸" : "▾") : "·"}</button><span class="kind-icon">${icon(e.kind)}</span><span>${esc(e.name)}</span></div>`;
+        html += `<div class="tree-row ${selected === e.id ? "selected" : ""}" data-select="${esc(e.id)}" style="padding-left:${depth * 13 + 3}px"><button data-fold="${esc(e.id)}" ${children ? "" : "disabled"} aria-label="Toggle ${esc(e.name)}">${children ? (view.collapsed.includes(e.id) ? "▸" : "▾") : "·"}</button>${itemIcon(e.kind)}<span>${esc(e.name)}</span></div>`;
       if (!view.collapsed.includes(e.id) || query) walk(e.id, depth + 1);
     }
   }
@@ -1395,7 +1397,7 @@ const propertyText = (p: Property) =>
       : p.name;
 // Everything a query can look at on a thing: its details, its ports and
 // their details, its connections and theirs, and its external links.
-function fieldsOf(e: Entity) {
+function fieldsOf(e: Entity, connections: Connection[]) {
   const prop = (p: Property) => ({ key: p.key, text: propertyText(p) });
   return [
     ...(e.properties || []).map(prop),
@@ -1403,12 +1405,10 @@ function fieldsOf(e: Entity) {
       { key: "port", text: `${p.id} ${p.label || ""}` },
       ...(p.properties || []).map(prop),
     ]),
-    ...doc.connections
-      .filter((c) => c.endpoints.some((ep) => ep.entity === e.id))
-      .flatMap((c) => [
-        { key: "connection", text: c.name },
-        ...(c.properties || []).map(prop),
-      ]),
+    ...connections.flatMap((c) => [
+      { key: "connection", text: c.name },
+      ...(c.properties || []).map(prop),
+    ]),
     ...(e.links || []).map((l) => ({
       key: l.provider,
       text: `${l.kind} ${l.external_id}`,
@@ -1456,53 +1456,157 @@ function termHolds(
   }
   return t.neg ? !ok : ok;
 }
-function setListQuery(q: string) {
-  listQuery = q;
-  const input = document.querySelector<HTMLInputElement>("#list-query");
-  if (input && input.value !== q) input.value = q;
+// Filters are separate from the check set. Review temporarily shows the whole
+// set, including checks outside the current search, without losing the search.
+const listInput = $<HTMLInputElement>("list-query");
+const typeFilter = $<HTMLSelectElement>("list-kind");
+let reviewing = false;
+function setListQuery(q: string, kind = "") {
+  reviewing = false;
+  listInput.value = q;
+  typeFilter.value = kind;
+  $("list-rows").scrollTop = 0;
   renderListRows();
 }
-// The list's frame (query box) is drawn once; rows redraw as things change.
-function renderList() {
-  const root = $("list");
-  if (!root.querySelector("#list-query")) {
-    root.innerHTML = `<div class="list-head"><label class="list-search"><span>⌕</span><input id="list-query" type="search" autocomplete="off" spellcheck="false" placeholder="Filter: words, ip:192.168, kind:switch, in:barn, has:manual, status:offline" aria-label="Filter the list"></label><div id="list-actions" class="list-actions"></div></div><div id="list-rows" class="list-rows" role="tree"></div>`;
-    const input = root.querySelector<HTMLInputElement>("#list-query")!;
-    input.value = listQuery;
-    input.oninput = () => {
-      listQuery = input.value;
-      renderListRows();
-    };
-    root.querySelector<HTMLElement>("#list-rows")!.onclick = onListClick;
-    root.querySelector<HTMLElement>("#list-actions")!.onclick = onListAction;
-    for (const e of doc.entities) if (!e.parent) listOpen.add(e.id);
+listInput.oninput = typeFilter.onchange = () =>
+  setListQuery(listInput.value, typeFilter.value);
+$("list-rows").onclick = onListClick;
+$("list-rows").onkeydown = (ev) => {
+  if (!(ev.target instanceof Element) || !ev.target.matches(".list-name"))
+    return;
+  const row = ev.target.closest<HTMLElement>("[data-row]")!;
+  switch (ev.key) {
+    case "ArrowUp":
+    case "ArrowDown": {
+      const up = ev.key === "ArrowUp";
+      const next = up ? row.previousElementSibling : row.nextElementSibling;
+      if (next) next.querySelector<HTMLButtonElement>(".list-name")?.focus();
+      else if (up && !reviewing) listInput.focus();
+      break;
+    }
+    case "ArrowLeft":
+    case "ArrowRight": {
+      const expand = ev.key === "ArrowRight";
+      if (row.getAttribute("aria-expanded") === String(!expand))
+        row.querySelector<HTMLButtonElement>(".twisty")?.click();
+      break;
+    }
+    case " ":
+      row.querySelector<HTMLInputElement>("[data-check]")!.click();
+      break;
+    default:
+      return;
   }
+  ev.preventDefault();
+};
+$("list-actions").onclick = onListAction;
+$("everything").onclick = () => setFocus(null);
+document.addEventListener("keydown", (ev) => {
+  if (
+    mode !== "list" ||
+    ev.altKey ||
+    ev.ctrlKey ||
+    ev.metaKey ||
+    document.querySelector("dialog[open]")
+  )
+    return;
+  if (ev.key === "ArrowDown" && ev.target === listInput) {
+    ev.preventDefault();
+    $("list-rows")
+      .querySelector<HTMLButtonElement>(".list-row:not(.context) .list-name")
+      ?.focus();
+  } else if (ev.key === "Escape" && (reviewing || ev.target === listInput)) {
+    ev.preventDefault();
+    if (reviewing) toggleReview();
+    else setListQuery("");
+  } else if (
+    ev.key === "/" &&
+    !(ev.target as Element).closest(
+      "input, select, textarea, [contenteditable]",
+    )
+  ) {
+    ev.preventDefault();
+    if (reviewing) toggleReview();
+    listInput.select();
+  }
+});
+function renderList() {
+  const kind = typeFilter.value;
+  const kinds = [...new Set(doc.entities.map((e) => e.kind))].sort();
+  typeFilter.innerHTML =
+    '<option value="">All types</option>' +
+    kinds.map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
+  if (kinds.includes(kind)) typeFilter.value = kind;
+  const add = $("list").querySelector<HTMLButtonElement>('[data-list="add"]')!;
+  add.hidden = !writable;
+  add.onclick = () => {
+    // After adding a device, a second Add usually belongs alongside it.
+    const e = doc.entities.find((n) => n.id === selected);
+    const container =
+      e && (e.kind === "space" || doc.entities.some((n) => n.parent === e.id));
+    openItemDialog(undefined, container ? e.id : e?.parent);
+  };
   renderListRows();
+}
+const inventoryIcons = {
+  space:
+    "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18",
+  device: "M3 4h18v13H3zM12 17v3m-4 0h8",
+  equipment: "M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1",
+  service: "M6 18a5 5 0 0 1 0-10 6 6 0 0 1 11.5 2A4 4 0 1 1 18 18Z",
+  other: "m3 7 9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5m-9 5v10",
+};
+function itemIcon(kind: string) {
+  const type = Object.hasOwn(inventoryIcons, kind)
+    ? (kind as keyof typeof inventoryIcons)
+    : "other";
+  return `<span class="item-icon" data-kind="${type}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${inventoryIcons[type]}"/></svg></span>`;
 }
 let listMatches: string[] = [];
 function renderListRows() {
-  const rowsBox = document.querySelector<HTMLElement>("#list-rows");
-  if (!rowsBox) return;
-  const terms = parseQuery(listQuery);
-  const active = terms.length > 0;
+  const rowsBox = $("list-rows");
+  const terms = parseQuery(listInput.value);
+  if (reviewing && !checked.size) reviewing = false;
+  const kind = typeFilter.value;
+  const active = reviewing || terms.length > 0 || !!kind;
   const kids = new Map<string | null, Entity[]>();
+  const match = new Set<string>();
+  const linked = new Map<string, Connection[]>();
+  for (const c of doc.connections)
+    for (const ep of c.endpoints) {
+      if (!linked.has(ep.entity)) linked.set(ep.entity, []);
+      linked.get(ep.entity)!.push(c);
+    }
   for (const e of doc.entities) {
     const k = e.parent || null;
     if (!kids.has(k)) kids.set(k, []);
     kids.get(k)!.push(e);
-  }
-  const match = new Set<string>();
-  if (active)
-    for (const e of doc.entities) {
-      const fields = fieldsOf(e);
+    if (!active) continue;
+    if (reviewing) {
+      if (checked.has(e.id)) match.add(e.id);
+    } else if (!kind || kind === e.kind) {
+      const fields = fieldsOf(e, linked.get(e.id) || []);
       if (terms.every((t) => termHolds(e, t, fields))) match.add(e.id);
     }
+  }
   listMatches = [...match];
-  const shown = new Set(match);
-  for (const id of match)
-    for (const a of ancestorsOf(doc.entities.find((x) => x.id === id)!))
-      shown.add(a.id);
-  // Key terms say which details matter: show those first in each row.
+  // Count the subtree once and keep ancestors of matches as context.
+  const totals = new Map<
+    string,
+    { inside: number; checked: number; matches: number }
+  >();
+  const summarize = (e: Entity) => {
+    const total = { inside: 0, checked: 0, matches: 0 };
+    for (const child of kids.get(e.id) || []) {
+      const t = summarize(child);
+      total.inside += 1 + t.inside;
+      total.checked += Number(checked.has(child.id)) + t.checked;
+      total.matches += Number(match.has(child.id)) + t.matches;
+    }
+    totals.set(e.id, total);
+    return total;
+  };
+  for (const e of kids.get(null) || []) summarize(e);
   const keyed = terms
     .filter(
       (t) =>
@@ -1510,69 +1614,139 @@ function renderListRows() {
         !["name", "kind", "in", "is", "status", "has"].includes(norm(t.key)),
     )
     .map((t) => norm(t.key!));
-  const checkedInside = (id: string): number =>
-    (kids.get(id) || []).reduce(
-      (n, c) => n + (checked.has(c.id) ? 1 : 0) + checkedInside(c.id),
-      0,
-    );
-  const countInside = (id: string): number =>
-    (kids.get(id) || []).reduce((n, c) => n + 1 + countInside(c.id), 0);
   let html = "";
   const walk = (parent: string | null, depth: number) => {
     for (const e of kids.get(parent) || []) {
-      if (active && !shown.has(e.id)) continue;
-      const children = (kids.get(e.id) || []).length;
-      const open = active || listOpen.has(e.id);
+      const t = totals.get(e.id)!;
+      const context = active && !match.has(e.id);
+      if (context && !t.matches) continue;
+      const children = kids.get(e.id) || [];
+      const open = active ? t.matches > 0 : listOpen.has(e.id);
       const facts = (e.properties || [])
         .filter((p) => p.type === "text" || p.type === "link")
-        .map((p) => ({
-          p,
-          rank: keyed.some((k) => norm(p.key).startsWith(k)) ? 0 : 1,
-        }))
-        .sort((a, b) => a.rank - b.rank)
-        .slice(0, 2)
-        .map(
-          ({ p }) =>
-            `<span><i>${esc(p.key)}</i> ${esc(propertyText(p))}</span>`,
+        .sort(
+          (a, b) =>
+            Number(keyed.some((k) => norm(b.key).startsWith(k))) -
+            Number(keyed.some((k) => norm(a.key).startsWith(k))),
         )
+        .slice(0, 2)
+        .map((p) => `<span><i>${esc(p.key)}</i> ${esc(propertyText(p))}</span>`)
         .join("");
+      const wires = linked.get(e.id) || [];
+      const preview = children.length
+        ? esc(children.map((c) => c.name).join(" · "))
+        : doc.layers
+            .filter((l) => wires.some((c) => c.layer === l.id))
+            .map(
+              (l) =>
+                `<span><i class="swatch" style="background:${esc(l.color)}"></i>${esc(l.name)}</span>`,
+            )
+            .join("");
       const st = cardStatus(e);
-      const inside = children && !open ? checkedInside(e.id) : 0;
-      html += `<div class="list-row ${active && !match.has(e.id) ? "context" : ""} ${selected === e.id ? "selected" : ""} ${checked.has(e.id) ? "checked" : ""}" data-row="${esc(e.id)}" role="treeitem" style="--depth:${depth}"${children ? ` aria-expanded="${open}"` : ""}><button class="twisty" data-twisty="${esc(e.id)}" ${children && !active ? "" : "disabled"} aria-label="${open ? "Collapse" : "Expand"} ${esc(e.name)}">${children ? (open ? "▾" : "▸") : ""}</button><input type="checkbox" data-check="${esc(e.id)}" ${checked.has(e.id) ? "checked" : ""} aria-label="Check ${esc(e.name)}"><span class="kind-icon">${icon(e.kind)}</span><span class="list-name"><b>${esc(e.name)}</b><small>${esc(e.kind)}${children ? ` · ${countInside(e.id)} inside` : ""}${inside ? ` · <em>${inside} checked inside</em>` : ""}</small></span><span class="list-facts">${facts}</span><span class="list-status">${st ? `<span class="ha-state ${st.tone}">${esc(st.text)}</span>` : ""}</span></div>`;
-      if (children && open) walk(e.id, depth + 1);
+      const isChecked = checked.has(e.id);
+      html += `<div class="list-row ${context ? "context" : ""} ${selected === e.id ? "selected" : ""} ${isChecked ? "checked" : ""}" data-row="${esc(e.id)}" role="treeitem" aria-level="${depth + 1}" aria-selected="${selected === e.id}" style="--depth:${depth}"${children.length ? ` aria-expanded="${open}"` : ""}>
+        <input type="checkbox" data-check="${esc(e.id)}" ${isChecked ? "checked" : ""} aria-label="Check ${esc(e.name)}">
+        <button class="twisty" data-twisty="${esc(e.id)}" ${children.length && !active ? "" : "disabled"} aria-label="${open ? "Collapse" : "Expand"} ${esc(e.name)}">${children.length && (!active || open) ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>' : ""}</button>
+        ${itemIcon(e.kind)}
+        <button class="list-name" title="${esc(e.name)}"><b>${esc(e.name)}</b><small>${esc(e.kind)}${t.inside ? ` · ${t.inside} inside` : ""}${t.checked && !open ? ` · <em>${t.checked} checked inside</em>` : ""}</small></button>
+        <span class="list-facts">${facts || preview}</span>
+        <span class="list-status">${st ? `<span class="ha-state ${st.tone}">${esc(st.text)}</span>` : ""}</span></div>`;
+      if (open) walk(e.id, depth + 1);
     }
   };
   walk(null, 0);
+  const focus = document.activeElement as HTMLElement | null;
+  const focusId = focus?.closest<HTMLElement>("#list-rows [data-row]")?.dataset
+    .row;
   rowsBox.innerHTML =
     html ||
-    `<p class="muted list-empty">Nothing matches <b>${esc(listQuery)}</b>.</p>`;
-  renderListActions(active, match);
+    (active
+      ? `<div class="list-empty"><h2>Nothing matches</h2><p>Try a different name, type or detail.</p><button data-list="reset">Clear filters</button></div>`
+      : `<div class="list-empty"><h2>No items yet</h2><p>${writable ? "Add a space or your first item to get started." : "This inventory is empty."}</p></div>`);
+  if (focusId && focus) {
+    const selector = focus.matches("[data-check]")
+      ? "[data-check]"
+      : focus.matches("[data-twisty]")
+        ? "[data-twisty]"
+        : ".list-name";
+    rowsBox
+      .querySelector<HTMLElement>(
+        `[data-row="${CSS.escape(focusId)}"] ${selector}`,
+      )
+      ?.focus({ preventScroll: true });
+  }
+  const parents = [...kids.keys()].filter((id): id is string => id !== null);
+  renderListActions(active, match, parents);
 }
-function renderListActions(active: boolean, match: Set<string>) {
-  const box = document.querySelector<HTMLElement>("#list-actions");
-  if (!box) return;
-  const unchecked = [...match].filter((id) => !checked.has(id)).length;
-  const checkedHere = [...match].filter((id) => checked.has(id)).length;
+function renderListActions(
+  active: boolean,
+  match: Set<string>,
+  parents: string[],
+) {
+  const box = $("list-actions");
   const n = checked.size;
-  box.innerHTML = `<span class="list-count">${active ? `<b>${match.size}</b> of ${doc.entities.length} match` : `${doc.entities.length} things`}${n ? ` · <b>${n}</b> checked` : ""}</span>${active && unchecked ? `<button data-list="check">Check ${unchecked === match.size ? "all " : ""}${unchecked} match${unchecked === 1 ? "" : "es"}</button>` : ""}${active && checkedHere ? `<button data-list="uncheck">Uncheck ${checkedHere}</button>` : ""}${n ? `<button data-list="clear">Clear checks</button>` : ""}<span class="list-spacer"></span>${writable ? `<button data-list="add" title="Add a thing">＋ Add</button>` : ""}<button data-list="everything" title="Diagram everything (slow with a big inventory)">Everything</button><button data-list="diagram" class="primary" ${n ? "" : "disabled"}>Diagram ${n || ""} →</button>`;
+  const count = active
+    ? `<b>${match.size}</b> of ${doc.entities.length} match`
+    : `${doc.entities.length} items`;
+  const actions = [
+    `<span class="list-count" aria-live="polite">${count}${n ? ` · <b>${n}</b> checked` : ""}</span>`,
+  ];
+  if (reviewing)
+    actions.push('<button data-list="review">Back to results</button>');
+  else if (active) {
+    const unchecked = [...match].filter((id) => !checked.has(id)).length;
+    const here = match.size - unchecked;
+    if (unchecked)
+      actions.push(
+        `<button data-list="check">Check ${here ? "" : "all "}${unchecked} match${unchecked === 1 ? "" : "es"}</button>`,
+      );
+    if (here)
+      actions.push(`<button data-list="uncheck">Uncheck ${here}</button>`);
+    if (match.size)
+      actions.push('<button data-list="reset">Clear filters</button>');
+  } else if (parents.length) {
+    const expanded = parents.every((id) => listOpen.has(id));
+    actions.push(
+      expanded
+        ? '<button data-list="collapse">Collapse all</button>'
+        : '<button data-list="expand">Expand all</button>',
+    );
+  }
+  if (n) {
+    actions.push('<span class="list-spacer"></span>');
+    if (!reviewing)
+      actions.push('<button data-list="review">Review checked</button>');
+    actions.push(
+      '<button data-list="clear">Clear checks</button>',
+      `<button data-list="diagram" class="primary">Diagram ${n} →</button>`,
+    );
+  }
+  box.innerHTML = actions.join("");
+  $("list").classList.toggle("reviewing", reviewing);
+}
+function toggleReview() {
+  reviewing = !reviewing;
+  $("list-rows").scrollTop = 0;
+  renderListRows();
 }
 function onListAction(ev: MouseEvent) {
-  const b = (ev.target as HTMLElement).closest<HTMLButtonElement>(
-    "[data-list]",
-  );
-  if (!b) return;
-  const what = b.dataset.list;
+  const what = (ev.target as HTMLElement).closest<HTMLElement>("[data-list]")
+    ?.dataset.list;
   if (what === "check") listMatches.forEach((id) => checked.add(id));
   else if (what === "uncheck") listMatches.forEach((id) => checked.delete(id));
   else if (what === "clear") checked.clear();
-  else if (what === "add") return $("add").click();
-  else if (what === "everything") return setFocus(null);
-  else if (what === "diagram")
+  else if (what === "review") return toggleReview();
+  else if (what === "reset") return setListQuery("");
+  else if (what === "expand") doc.entities.forEach((e) => listOpen.add(e.id));
+  else if (what === "collapse") listOpen.clear();
+  else if (what === "diagram" && checked.size)
     return setFocus({ entities: [...checked], hops: 0, direction: "both" });
+  else return;
   renderListRows();
 }
 function onListClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
+  if (target.closest('[data-list="reset"]')) return setListQuery("");
   const row = target.closest<HTMLElement>("[data-row]");
   if (!row) return;
   const id = row.dataset.row!;
@@ -1580,9 +1754,7 @@ function onListClick(ev: MouseEvent) {
     const box = target as HTMLInputElement;
     if (box.checked) checked.add(id);
     else checked.delete(id);
-    row.classList.toggle("checked", box.checked);
-    const terms = parseQuery(listQuery);
-    renderListActions(terms.length > 0, new Set(listMatches));
+    renderListRows();
     return;
   }
   if (target.closest("[data-twisty]")) {
@@ -1592,10 +1764,13 @@ function onListClick(ev: MouseEvent) {
     return;
   }
   selectEntity(id);
-  document
-    .querySelectorAll("#list-rows .list-row.selected")
-    .forEach((r) => r.classList.remove("selected"));
-  row.classList.add("selected");
+  for (const r of document.querySelectorAll<HTMLElement>(
+    "#list-rows .list-row",
+  )) {
+    r.classList.toggle("selected", r === row);
+    r.setAttribute("aria-selected", String(r === row));
+  }
+  document.querySelector(".details")!.scrollTop = 0;
   renderInspector();
   if (narrow()) openSheet({ kind: "entity", id });
 }
@@ -1750,8 +1925,13 @@ function wireSelectors(root: HTMLElement, sheet = false) {
     (b) =>
       (b.onclick = () => {
         selectEntity(b.dataset.selectEntity!);
+        const e = doc.entities.find((n) => n.id === selected);
+        if (e && mode === "list") {
+          for (const a of ancestorsOf(e)) listOpen.add(a.id);
+        }
         if (sheet) openSheet({ kind: "entity", id: selected });
         render();
+        if (mode === "list") revealItem(selected);
       }),
   );
   root.querySelectorAll<HTMLElement>("[data-select-connection]").forEach(
@@ -1877,6 +2057,165 @@ function renderPortInspector(): boolean {
   if (writable) wireDetailsEditor(portTarget(e, p));
   return true;
 }
+// Creating or editing an item is staged in the dialog. Cancel leaves the
+// document untouched. The inventory's Save changes still commits the batch.
+const itemDialog = $<HTMLDialogElement>("item-dialog");
+const itemForm = $<HTMLFormElement>("entity-form");
+$("cancel-item").onclick = () => itemDialog.close();
+function openItemDialog(item?: Entity, destination: string | null = selected) {
+  if (!writable) return;
+  const parent = item ? item.parent : destination;
+  const confirmation = $("confirm-delete");
+  confirmation.hidden = true;
+  itemForm.hidden = false;
+  itemDialog.setAttribute("aria-labelledby", "item-title");
+  const name = itemForm.querySelector<HTMLInputElement>("[name=name]")!;
+  const kind = itemForm.querySelector<HTMLInputElement>("[name=kind]")!;
+  const location = itemForm.querySelector<HTMLSelectElement>("[name=parent]")!;
+  const title = item ? "Edit item" : "Add item";
+  $("item-title").textContent = title;
+  $("item-error").textContent = "";
+  itemForm.querySelector<HTMLButtonElement>("[type=submit]")!.textContent = item
+    ? "Apply"
+    : title;
+  name.value = item?.name ?? "";
+  kind.value =
+    item?.kind ?? ((mode === "list" && typeFilter.value) || "device");
+  const kinds = new Set([
+    "space",
+    "device",
+    "equipment",
+    "service",
+    ...doc.entities.map((e) => e.kind),
+  ]);
+  $("kinds").innerHTML = [...kinds]
+    .map((k) => `<option value="${esc(k)}">`)
+    .join("");
+  const subtree = new Set<string>();
+  const places = [];
+  for (const e of doc.entities) {
+    const path = [e, ...ancestorsOf(e)];
+    if (item && path.includes(item)) subtree.add(e.id);
+    else
+      places.push({ id: e.id, label: path.map((n) => n.name).join("  ‹  ") });
+  }
+  location.replaceChildren(
+    new Option("Top level", ""),
+    ...places
+      .sort((a, b) => a.label.localeCompare(b.label))
+      .map((p) => new Option(p.label, p.id)),
+  );
+  location.value = parent || "";
+  const del = $("delete-entity");
+  del.hidden = !item;
+  del.onclick = () => {
+    if (!item) return;
+    const affected = doc.connections.filter((c) =>
+      c.endpoints.some((ep) => subtree.has(ep.entity)),
+    ).length;
+    const inside = subtree.size - 1;
+    $("delete-message").textContent =
+      `This will remove “${item.name}”${inside ? ` and ${inside} item${inside === 1 ? "" : "s"} inside it` : ""}.${affected ? ` It will also change or remove ${affected} connection${affected === 1 ? "" : "s"}.` : ""}`;
+    itemForm.hidden = true;
+    confirmation.hidden = false;
+    itemDialog.setAttribute("aria-labelledby", "delete-message");
+    $("keep-item").focus();
+  };
+  $("keep-item").onclick = () => {
+    confirmation.hidden = true;
+    itemForm.hidden = false;
+    itemDialog.setAttribute("aria-labelledby", "item-title");
+    del.focus();
+  };
+  $("remove-item").onclick = () => {
+    if (!item) return;
+    doc.entities = doc.entities.filter((e) => !subtree.has(e.id));
+    doc.connections = doc.connections
+      .map((c) => ({
+        ...c,
+        endpoints: c.endpoints.filter((ep) => !subtree.has(ep.entity)),
+      }))
+      .filter((c) => c.endpoints.length >= 2);
+    for (const id of subtree) {
+      checked.delete(id);
+      picked.delete(id);
+      listOpen.delete(id);
+    }
+    itemDialog.close();
+    sheetId = null;
+    selectEntity(item.parent || "");
+    markDirty();
+  };
+  itemForm.onsubmit = (event) => {
+    event.preventDefault();
+    if (!name.value.trim() || !kind.value.trim()) {
+      $("item-error").textContent = "Enter both a name and a type.";
+      return;
+    }
+    if (!item && doc.entities.length >= 500) {
+      $("item-error").textContent =
+        "This inventory has reached its limit of 500 items.";
+      return;
+    }
+    const e = item || {
+      id: crypto.randomUUID(),
+      name: "",
+      kind: "",
+      parent: null,
+      links: [],
+    };
+    e.name = name.value.trim();
+    e.kind = kind.value.trim();
+    const nextParent = location.value || null;
+    if (e.parent !== nextParent) delete view.positions[e.id];
+    e.parent = nextParent;
+    if (!item) doc.entities.push(e);
+    selectEntity(e.id);
+    const path = new Set(ancestorsOf(e).map((a) => a.id));
+    for (const id of path) listOpen.add(id);
+    view.collapsed = view.collapsed.filter((id) => !path.has(id));
+    itemDialog.close();
+    if (narrow()) {
+      sheetTarget = { kind: "entity", id: e.id };
+      sheetId = e.id;
+    }
+    markDirty();
+    if (mode === "list") revealItem(e.id);
+  };
+  itemDialog.showModal();
+  name.select();
+}
+function revealItem(id: string) {
+  if (
+    (reviewing || listInput.value || typeFilter.value) &&
+    !listMatches.includes(id)
+  )
+    setListQuery("");
+  $("list-rows")
+    .querySelector(`[data-row="${CSS.escape(id)}"]`)
+    ?.scrollIntoView({ block: "nearest" });
+  document.querySelector(".details")!.scrollTop = 0;
+  $("sheet").scrollTop = 0;
+}
+function itemHeading(e: Entity) {
+  const children = doc.entities.filter((n) => n.parent === e.id);
+  const path = ancestorsOf(e)
+    .reverse()
+    .map(
+      (a) =>
+        `<button class="link-button" data-select-entity="${esc(a.id)}">${esc(a.name)}</button>`,
+    )
+    .join(" / ");
+  const count = doc.connections.filter((c) =>
+    c.endpoints.some((ep) => ep.entity === e.id),
+  ).length;
+  return `<div class="item-heading">${itemIcon(e.kind)}<div><span class="eyebrow">${esc(e.kind.toUpperCase())}</span><h2>${esc(e.name)}</h2></div></div>
+    ${path ? `<div class="item-path">${path}</div>` : ""}
+    ${count ? `<p class="item-summary">${count} direct connection${count === 1 ? "" : "s"}</p>` : ""}
+    ${writable ? `<div class="item-tools"><button data-edit-item>Edit item</button><button data-add-inside>+ Add inside</button></div>` : ""}
+    ${children.length ? `<div class="contents"><h3>Contents · ${children.length}</h3>${children.map((c) => `<button data-select-entity="${esc(c.id)}">${itemIcon(c.kind)}<span>${esc(c.name)}</span><span aria-hidden="true">›</span></button>`).join("")}</div>` : ""}`;
+}
+
 function renderInspector() {
   if (selectedConnection) {
     if (renderConnectionInspector()) return;
@@ -1892,64 +2231,19 @@ function renderInspector() {
       '<span class="eyebrow">DETAILS</span><h2>Every thing has a place.</h2><p class="muted">Select a card to inspect it.</p>';
     return;
   }
-  const descendants = new Set([e.id]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const n of doc.entities)
-      if (n.parent && descendants.has(n.parent) && !descendants.has(n.id)) {
-        descendants.add(n.id);
-        changed = true;
-      }
-  }
-  const hasLayout = !!(e.ports?.length || e.faceplate);
   const leaf =
     !doc.entities.some((n) => n.parent === e.id) && e.kind !== "space";
-  const kinds = [
-    ...new Set([
-      "space",
-      "device",
-      "equipment",
-      "service",
-      ...doc.entities.map((n) => n.kind),
-    ]),
-  ];
   $("inspector").innerHTML =
-    `<span class="eyebrow">SELECTED ${esc(e.kind.toUpperCase())}</span><h2>${esc(e.name)}</h2><p class="muted">${doc.connections.filter((c) => c.endpoints.some((ep) => ep.entity === e.id)).length} connections · ${doc.entities.filter((n) => n.parent === e.id).length} children</p>${liveLinksHtml(e)}${actionsHtml(e)}${detailsHtml(e)}${scheduleHtml(e)}${connectionsHtml(e, writable)}${
+    `${itemHeading(e)}${liveLinksHtml(e)}${actionsHtml(e)}${detailsHtml(e)}${scheduleHtml(e)}${connectionsHtml(e, writable)}${
       writable
-        ? `<form id="entity-form"><label class="field">Name<input name="name" value="${esc(e.name)}" required maxlength="150"></label><label class="field">Type<input name="kind" list="kinds" value="${esc(e.kind)}" required maxlength="40"><datalist id="kinds">${kinds.map((k) => `<option value="${esc(k)}">`).join("")}</datalist></label><label class="field">Parent<select name="parent"><option value="">Top level</option>${doc.entities
-            .filter((n) => !descendants.has(n.id))
-            .map(
-              (n) =>
-                `<option value="${esc(n.id)}" ${e.parent === n.id ? "selected" : ""}>${esc(n.name)}</option>`,
-            )
-            .join(
-              "",
-            )}</select></label><div class="button-row"><button>Apply</button><button type="button" id="delete-entity" class="danger">Delete${descendants.size > 1 ? ` (${descendants.size})` : ""}</button></div></form>${detailsEditorHtml(entityTarget(e))}${leaf ? portEditorHtml(e) : ""}<form id="connect-form" class="connect-form"><h3>Connect this thing</h3><label class="field">Connection name<input name="name" required placeholder="e.g. Office power"></label><label class="field">Layer<select name="layer">${doc.layers.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("")}</select></label><label class="field">Other endpoints<select name="targets" multiple required size="4">${doc.entities
+        ? `${detailsEditorHtml(entityTarget(e))}${leaf ? portEditorHtml(e) : ""}<details class="connect-editor"><summary>Add a connection</summary><form id="connect-form" class="connect-form"><label class="field">Connection name<input name="name" required placeholder="e.g. Office power"></label><label class="field">Layer<select name="layer">${doc.layers.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("")}</select></label><label class="field">Other endpoints<select name="targets" multiple required size="4">${doc.entities
             .filter((n) => n.id !== e.id)
             .map((n) => `<option value="${esc(n.id)}">${esc(n.name)}</option>`)
             .join(
               "",
-            )}</select></label><label class="field">Direction<select name="directed"><option value="yes">From this thing → targets</option><option value="no">Undirected peers</option></select></label><button>Add connection</button></form>`
+            )}</select></label><label class="field">Direction<select name="directed"><option value="yes">From this thing → targets</option><option value="no">Undirected peers</option></select></label><button>Add connection</button></form></details>`
         : '<p class="muted">Move cards, fold spaces, and explore layers freely.</p>'
     }`;
-  const entityForm = $<HTMLFormElement>("entity-form");
-  if (entityForm)
-    entityForm.onsubmit = (event) => {
-      event.preventDefault();
-      const f = new FormData(entityForm);
-      const name = String(f.get("name")).trim();
-      if (!name) {
-        status("An entity needs a name", true);
-        return;
-      }
-      e.name = name;
-      e.kind = String(f.get("kind")).trim() || e.kind;
-      const parent = String(f.get("parent")) || null;
-      if (e.parent !== parent) delete view.positions[e.id];
-      e.parent = parent;
-      markDirty();
-    };
   const connect = $<HTMLFormElement>("connect-form");
   if (connect)
     connect.onsubmit = (event) => {
@@ -1968,19 +2262,6 @@ function renderInspector() {
           })),
         ],
       });
-      markDirty();
-    };
-  const del = $("delete-entity");
-  if (del)
-    del.onclick = () => {
-      doc.entities = doc.entities.filter((n) => !descendants.has(n.id));
-      doc.connections = doc.connections
-        .map((c) => ({
-          ...c,
-          endpoints: c.endpoints.filter((ep) => !descendants.has(ep.entity)),
-        }))
-        .filter((c) => c.endpoints.length >= 2);
-      selected = "";
       markDirty();
     };
   wireEntityActions($("inspector"), e);
@@ -2292,6 +2573,10 @@ function actionsHtml(e: Entity) {
   }`;
 }
 function wireEntityActions(root: HTMLElement, e: Entity) {
+  const edit = root.querySelector<HTMLButtonElement>("[data-edit-item]");
+  if (edit) edit.onclick = () => openItemDialog(e);
+  const add = root.querySelector<HTMLButtonElement>("[data-add-inside]");
+  if (add) add.onclick = () => openItemDialog(undefined, e.id);
   root.querySelectorAll<HTMLButtonElement>("[data-focus]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -2354,6 +2639,7 @@ let sheetTarget: SheetTarget | null = null;
 let sheetId: string | null = null;
 function openSheet(t: SheetTarget) {
   sheetTarget = t;
+  $("sheet").scrollTop = 0;
   sheetId = t.kind === "entity" ? t.id : null;
   renderSheet();
 }
@@ -2403,15 +2689,8 @@ function renderSheet() {
   const e = sheetId ? doc.entities.find((x) => x.id === sheetId) : undefined;
   sheet.hidden = !e;
   if (!e) return;
-  const inside = doc.entities.filter((n) => n.parent === e.id).length;
-  const links = doc.connections.filter((c) =>
-    c.endpoints.some((ep) => ep.entity === e.id),
-  ).length;
-  sheet.innerHTML = `<div class="sheet-head"><div><span class="eyebrow">${esc(e.kind.toUpperCase())}</span><h2>${esc(e.name)}</h2><p class="muted">${links} connections${inside ? ` · ${inside} inside` : ""}</p></div><button class="sheet-close" aria-label="Close">✕</button></div>${liveLinksHtml(e)}${actionsHtml(e)}${detailsHtml(e)}${scheduleHtml(e)}${connectionsHtml(e, false)}`;
-  sheet.querySelector<HTMLButtonElement>(".sheet-close")!.onclick = () => {
-    sheetId = null;
-    renderSheet();
-  };
+  sheet.innerHTML = `<div class="sheet-head"><div>${itemHeading(e)}</div>${close}</div>${liveLinksHtml(e)}${actionsHtml(e)}${detailsHtml(e)}${scheduleHtml(e)}${connectionsHtml(e, false)}`;
+  wireClose();
   wireEntityActions(sheet, e);
   wireSelectors(sheet, true);
 }
@@ -2514,7 +2793,11 @@ function printSchedule(e: Entity) {
   );
   w.document.close();
 }
+let saving = false,
+  editVersion = 0;
 function markDirty() {
+  editVersion++;
+  if (!saving) $("save-document").textContent = "Save changes";
   dirty = true;
   render();
   status("Unsaved inventory changes");
@@ -2553,15 +2836,17 @@ function fit() {
   const maxX = Math.max(...ps.map((p) => p.x)) + 40,
     maxY = Math.max(...ps.map((p) => p.y)) + 80;
   // Keep clear of the focus bar floating over the top of the canvas.
-  const top = view.focus ? ($("focus-bar").offsetHeight || 40) + 24 : 20;
+  const top = $("focus-bar").hidden ? 20 : $("focus-bar").offsetHeight + 24;
+  const height = Math.max(1, box.height - top - 54);
   camera.scale = Math.min(
     1.2,
     (box.width - 30) / (maxX - minX),
-    (box.height - top - 20) / (maxY - minY),
+    height / (maxY - minY),
   );
   camera.x =
     (box.width - (maxX - minX) * camera.scale) / 2 - minX * camera.scale;
-  camera.y = top - minY * camera.scale;
+  camera.y =
+    top + (height - (maxY - minY) * camera.scale) / 2 - minY * camera.scale;
   applyCamera();
 }
 function zoom(mult: number, x?: number, y?: number) {
@@ -2952,37 +3237,33 @@ $("select-mode").onclick = () => setSelectMode(!selectMode);
 $("fit").onclick = fit;
 $("zoom-in").onclick = () => zoom(1.2);
 $("zoom-out").onclick = () => zoom(1 / 1.2);
-$("add").onclick = () => {
-  if (!writable) return;
-  const id = crypto.randomUUID();
-  doc.entities.push({
-    id,
-    name: "New thing",
-    kind: "device",
-    parent: selected || null,
-    links: [],
-  });
-  if (selected) view.collapsed = view.collapsed.filter((i) => i !== selected);
-  selected = id;
-  markDirty();
-  $<HTMLInputElement>("entity-form")
-    ?.querySelector<HTMLInputElement>("input")
-    ?.select();
-};
+$("add").onclick = () => openItemDialog();
 $("save-document").onclick = run(async () => {
-  const result = await api("document", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ revision, document: doc }),
-  });
-  revision = result.revision;
-  dirty = false;
-  render();
-  status("Inventory saved to SQLite");
+  if (!writable || !dirty || saving) return;
+  saving = true;
+  const version = editVersion;
+  $("save-document").textContent = "Saving…";
+  $<HTMLButtonElement>("save-document").disabled = true;
+  try {
+    const result = await api("document", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision, document: doc }),
+    });
+    revision = result.revision;
+    dirty = version !== editVersion;
+    status(
+      dirty ? "Newer changes still need saving" : "Inventory saved to SQLite",
+    );
+  } finally {
+    saving = false;
+    $("save-document").textContent = dirty ? "Save changes" : "Saved";
+    $<HTMLButtonElement>("save-document").disabled = !dirty;
+  }
 });
 function updateViews() {
   $("views").innerHTML =
-    '<option value="">Unsaved view</option>' +
+    '<option value="">Saved views</option>' +
     savedViews
       .map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`)
       .join("");
@@ -2994,6 +3275,8 @@ $("views").onchange = () => {
   if (v) {
     view = structuredClone(v.view);
     mode = "diagram";
+    sheetTarget = null;
+    sheetId = null;
     traceOpen = false;
     before = null;
     render();
@@ -3034,6 +3317,19 @@ $("view-form").onsubmit = (ev) => {
 };
 $("export").onclick = () => {
   const clone = document.documentElement.cloneNode(true) as HTMLElement;
+  clone.querySelector("#save-document")!.setAttribute("hidden", "");
+  clone.querySelector('[data-list="add"]')!.setAttribute("hidden", "");
+  // Dynamic list rows and edit options are rebuilt from the snapshot.
+  for (const id of [
+    "list-rows",
+    "list-actions",
+    "list-kind",
+    "inspector",
+    "sheet",
+    "kinds",
+  ])
+    clone.querySelector("#" + id)!.replaceChildren();
+  clone.querySelector("#entity-form select")!.replaceChildren();
   clone.querySelector("#snapshot")!.textContent = JSON.stringify({
     document: doc,
     view,
@@ -3076,10 +3372,15 @@ async function start() {
     writable = (await api("session")).writable;
     savedViews = await api("views");
   }
-  $<HTMLButtonElement>("add").disabled = !writable;
-  $<HTMLButtonElement>("save-view").disabled = !writable;
+  selected = doc.entities.find((e) => !e.parent)?.id || "";
+  for (const e of doc.entities)
+    if (!e.parent || doc.entities.length <= 24) listOpen.add(e.id);
+  $("add").hidden = !writable;
+  $("save-view").hidden = !writable;
   $<HTMLSelectElement>("views").disabled = offline;
   $("save-document").hidden = !writable;
+  $("save-document").textContent = "Saved";
+  if (!writable && !offline) $("mode").textContent = "Read-only share";
   updateViews();
   mode = offline || location.hash === "#everything" ? "diagram" : "list";
   render();
@@ -3087,12 +3388,20 @@ async function start() {
   startLive();
   status(
     offline
-      ? "Offline viewer · Rust/WASM engine"
-      : `Rust/WASM engine · ${writable ? "SQLite connected" : "Read-only share"}`,
+      ? "Offline viewer"
+      : writable
+        ? "SQLite connected"
+        : "Read-only share",
   );
 }
 run(start)();
-$("to-list").onclick = () => {
+$("home").onclick = $("to-list").onclick = (ev) => {
+  ev.preventDefault();
+  sheetId = null;
+  sheetTarget = null;
+  traceOpen = false;
+  before = null;
+  $<HTMLSelectElement>("views").value = "";
   mode = "list";
   render();
 };

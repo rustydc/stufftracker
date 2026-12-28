@@ -41,14 +41,48 @@ try {
       .locator("#list-rows .list-row")
       .evaluateAll((r) => r.map((x) => x.dataset.row));
   const roots = all.filter((e) => !e.parent).map((e) => e.id);
-  const firstLevel = all
-    .filter((e) => !e.parent || roots.includes(e.parent))
-    .map((e) => e.id);
-  assert.deepEqual((await rows()).sort(), firstLevel.sort());
+  // A small inventory opens in full, with its first root inspected.
+  assert.deepEqual((await rows()).sort(), all.map((e) => e.id).sort());
+  assert.equal(
+    await page.locator(".list-row.selected").getAttribute("data-row"),
+    roots[0],
+  );
+  await page.locator('[data-list="collapse"]').click();
+  assert.deepEqual(await rows(), roots);
+  await page.locator('[data-list="expand"]').click();
+  assert.equal((await rows()).length, all.length);
   const query = async (q) => {
     await page.locator("#list-query").fill(q);
   };
   const count = () => page.locator(".list-count").textContent();
+
+  await page.keyboard.press("/");
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    "list-query",
+  );
+  await query("router");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  assert(await page.locator('[data-check="router"]').isChecked());
+  await page.locator("#list-kind").selectOption("device");
+  await page.locator('[data-check="router"]').check();
+  await query("television");
+  await page.locator('[data-check="tv"]').check();
+  await page.locator('[data-list="review"]').click();
+  assert.match(await count(), /2 checked/);
+  await page.locator('[data-check="router"]').click();
+  assert(!(await rows()).includes("router"));
+  await page.locator('[data-list="review"]').click();
+  assert.equal(await page.locator("#list-query").inputValue(), "television");
+  assert.equal(await page.locator("#list-kind").inputValue(), "device");
+  await page.locator('[data-list="reset"]').click();
+  await query("is:checked");
+  await page.locator('[data-check="tv"]').click();
+  assert.deepEqual(await rows(), []);
+  assert.match(await count(), /0 of/);
+  await page.locator(".list-empty button").click();
+  assert.equal((await rows()).length, all.length);
 
   // kind:space matches every space; check them all.
   await query("kind:space");
@@ -207,10 +241,75 @@ try {
   await phone.locator('[data-row="router"] .list-name').tap();
   await phone.waitForSelector("#sheet:not([hidden])");
   assert.match(await phone.locator("#sheet").textContent(), /UCG Max/);
+  // Add inside explicitly, then edit and move the new item on the phone.
+  const form = phone.locator("#entity-form");
+  const save = phone.locator("#save-document");
+  const name = form.locator("[name=name]");
+  const parent = form.locator("[name=parent]");
+  const submit = form.locator("[type=submit]");
+  await phone.locator("#sheet [data-add-inside]").tap();
+  assert.equal(await parent.inputValue(), "router");
+  await name.fill("Cancelled");
+  await phone.locator("#cancel-item").tap();
+  assert(await save.isDisabled());
+  await phone.locator("#sheet [data-add-inside]").tap();
+  assert.equal(await name.inputValue(), "");
+  await name.fill("Network tester");
+  await submit.tap();
+  assert.equal(await phone.locator("#list-query").inputValue(), "");
+  const added = phone.locator(".list-row.selected");
+  const id = await added.getAttribute("data-row");
+  assert.match(await added.textContent(), /Network tester/);
+  assert(await save.isEnabled());
+  // Hold the first response after the server has accepted the write.
+  let resume, accepted;
+  const release = new Promise((r) => (resume = r));
+  const pending = new Promise((r) => (accepted = r));
+  await phone.route(
+    "**/api/document",
+    async (route) => {
+      const response = await route.fetch();
+      accepted();
+      await release;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await save.tap();
+  await pending;
+  await phone.locator("#sheet [data-edit-item]").tap();
+  assert.equal(await parent.locator(`option[value="${id}"]`).count(), 0);
+  await name.fill("Cable tester");
+  await parent.selectOption("office");
+  await submit.tap();
+  resume();
+  await phone.waitForFunction(
+    () => !document.querySelector("#save-document").disabled,
+  );
+  await save.tap();
+  await phone.waitForFunction(() =>
+    document.querySelector("#status").textContent.includes("saved"),
+  );
+  await phone.reload();
+  await phone.locator("#list-query").fill("in:office tester");
+  await phone.locator(`[data-row="${id}"] .list-name`).tap();
+  assert.equal(await phone.locator("#sheet h2").textContent(), "Cable tester");
+  await phone.locator('#sheet [data-select-entity="office"]').tap();
+  await phone.locator("#sheet [data-edit-item]").tap();
+  assert.equal(await parent.locator(`option[value="${id}"]`).count(), 0);
+  await phone.locator("#delete-entity").tap();
+  assert.match(
+    await phone.locator("#delete-message").textContent(),
+    /Office.*items inside/,
+  );
+  await phone.locator("#keep-item").tap();
+  await phone.locator("#cancel-item").tap();
+  assert(await save.isDisabled());
+  assert.equal(await phone.locator(`[data-row="${id}"]`).count(), 1);
   await phone.close();
   assert.deepEqual(errors, []);
   console.log(
-    "List checks passed: no layout on load, tree and folding, typed filter (kind, detail prefix, quotes, negation, is:checked), context rows, checks across queries, detail key buttons, diagram of the checked, trace Back/Add/Keep, back to the list, everything, phone sheet.",
+    "List checks passed: tree, filters, keyboard selection, review across queries, diagrams, traces, phone add/edit/move, concurrent save and delete cancellation.",
   );
 } finally {
   if (original) {
