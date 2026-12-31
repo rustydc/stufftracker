@@ -11,24 +11,62 @@
   <body>
     <div id="app">
       <header>
-        <a class="brand" href="#"
-          ><span class="brand-icon">▧</span>StuffTracker<span class="beta"
-            >WORKBENCH</span
-          ></a
-        ><span id="mode">Your spaces, connected.</span>
+        <a class="brand" id="home" href="#" aria-label="StuffTracker inventory">
+          <svg
+            viewBox="0 0 32 32"
+            width="32"
+            height="32"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect width="32" height="32" rx="9" fill="#146652" />
+            <path
+              d="M6 10.5 16 5l10 5.5v11L16 27 6 21.5Z"
+              stroke="white"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            />
+            <path
+              d="m6 10.5 10 5.6 10-5.6M16 16v11M11 8l10 5.5v4"
+              stroke="white"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            /></svg
+          >StuffTracker
+        </a>
+        <span id="mode"></span>
         <div class="header-actions">
-          <button id="save-document">Save changes</button
-          ><button id="export" class="primary">↗ Export viewer</button>
+          <button
+            id="export"
+            aria-label="Export viewer"
+            title="Download an interactive, offline copy"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" />
+            </svg>
+            <span>Export viewer</span>
+          </button>
+          <button id="save-document" class="primary" hidden>
+            Save changes
+          </button>
         </div>
       </header>
       <div class="workspace">
         <aside class="sidebar">
           <div class="sidebar-title">
             <span>YOUR INVENTORY</span
-            ><button id="add" title="Add entity">＋</button>
+            ><button
+              id="add"
+              aria-label="Add inside selection"
+              title="Add inside selection"
+            >
+              ＋
+            </button>
           </div>
           <label class="search"
-            ><span>⌕</span
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10" cy="10" r="7" />
+              <path d="m15 15 6 6" /></svg
             ><input
               id="search"
               placeholder="Find a space or thing…"
@@ -38,17 +76,11 @@
             Show matches on canvas
           </button>
           <div id="tree"></div>
-          <div class="sidebar-bottom">
-            <span class="status-dot"></span> Independent hierarchy<br /><small
-              >External systems link to your things.</small
-            >
-          </div>
         </aside>
         <main>
           <div class="canvas-toolbar">
             <div>
-              <span class="eyebrow">SPATIAL WORKSPACE</span>
-              <h1>House connections</h1>
+              <h1>Inventory</h1>
             </div>
             <div class="toolbar-actions">
               <label
@@ -62,7 +94,18 @@
                 ⟲ Re-arrange</button
               ><button id="to-list" title="Back to the list">☰ List</button
               ><select id="views" aria-label="Saved views">
-                <option value="">Unsaved view</option></select
+                <option value="">Saved views</option></select
+              ><button
+                id="everything"
+                data-list="everything"
+                title="Diagram the entire inventory"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M9 3h6v6H9zM2 15h6v6H2zM16 15h6v6h-6zM12 9v3M5 15v-3h14v3"
+                  />
+                </svg>
+                Diagram all</button
               ><button id="filter" title="Show things by their details">
                 Filter</button
               ><button id="save-view">Save view</button>
@@ -84,7 +127,78 @@
               <g id="scene"></g>
               <rect id="lasso" class="lasso" visibility="hidden" />
             </svg>
-            <section id="list" class="list-view" hidden></section>
+            <section id="list" class="list-view" hidden aria-label="Inventory">
+              <div class="list-head">
+                <div class="list-tools">
+                  <div class="list-search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="10" cy="10" r="7" />
+                      <path d="m15 15 6 6" />
+                    </svg>
+                    <input
+                      id="list-query"
+                      type="search"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="Search inventory…"
+                      aria-label="Filter the list"
+                      aria-keyshortcuts="/"
+                    />
+                    <kbd>/</kbd>
+                    <button
+                      id="search-help"
+                      aria-label="Search tips"
+                      title="Search tips"
+                      popovertarget="search-tips"
+                    >
+                      ?
+                    </button>
+                  </div>
+                  <div popover id="search-tips">
+                    <h2>Search tips</h2>
+                    <p>
+                      Combine terms to narrow your search. Use quotes for
+                      phrases.
+                    </p>
+                    <dl>
+                      <dt><code>in:"Living room"</code></dt>
+                      <dd>Inside a space</dd>
+                      <dt><code>has:manual</code></dt>
+                      <dd>Has a detail</dd>
+                      <dt><code>ip:192.168</code></dt>
+                      <dd>Part of a value</dd>
+                      <dt><code>model=US8</code></dt>
+                      <dd>Exact value</dd>
+                      <dt><code>status:offline</code></dt>
+                      <dd>Live status</dd>
+                      <dt><code>-kind:space</code></dt>
+                      <dd>Exclude a type</dd>
+                      <dt><code>is:checked</code></dt>
+                      <dd>Checked items</dd>
+                    </dl>
+                    <button
+                      popovertarget="search-tips"
+                      popovertargetaction="hide"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <select id="list-kind" aria-label="Filter by type"></select>
+                  <button class="primary" data-list="add" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 4v16M4 12h16" /></svg
+                    >Add<span> item</span>
+                  </button>
+                </div>
+                <div id="list-actions" class="list-actions"></div>
+              </div>
+              <div
+                id="list-rows"
+                class="list-rows"
+                role="tree"
+                aria-label="Inventory items"
+              ></div>
+            </section>
             <div id="focus-bar" class="float-bar" hidden></div>
             <div id="filter-panel" class="filter-panel" hidden></div>
             <div id="pick-bar" class="float-bar pick" hidden></div>
@@ -118,26 +232,52 @@
           </footer>
         </main>
         <aside class="details">
-          <section>
-            <span class="eyebrow">CONNECTION LAYERS</span>
-            <h2>A little clarity.</h2>
-            <p class="muted">Show the systems you want to explore.</p>
+          <section class="layer-panel">
+            <h2>Diagram layers</h2>
             <div id="layers"></div>
           </section>
           <section id="inspector"></section>
-          <div class="note">
-            <span>↗</span>
-            <div>
-              <b>A map that stays yours</b>
-              <p>
-                Fold a room or hide a layer. Everything else stays right where
-                you left it.
-              </p>
-            </div>
-          </div>
         </aside>
       </div>
     </div>
+    <dialog id="item-dialog" aria-labelledby="item-title">
+      <form id="entity-form">
+        <h2 id="item-title">Add item</h2>
+        <label
+          >Name<input
+            name="name"
+            required
+            maxlength="150"
+            autofocus
+            placeholder="e.g. Hallway sensor"
+        /></label>
+        <label
+          >Type<input
+            name="kind"
+            required
+            maxlength="40"
+            list="kinds"
+            autocomplete="off" /><datalist id="kinds"></datalist
+        ></label>
+        <label>Located in<select name="parent"></select></label>
+        <p id="item-error" class="error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" id="delete-entity" class="danger">
+            Delete
+          </button>
+          <button type="button" id="cancel-item">Cancel</button>
+          <button type="submit" class="primary">Add item</button>
+        </div>
+      </form>
+      <div id="confirm-delete" hidden>
+        <h2>Delete item?</h2>
+        <p id="delete-message"></p>
+        <div class="dialog-actions">
+          <button id="keep-item">Cancel</button>
+          <button id="remove-item" class="danger">Delete</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="view-dialog">
       <form id="view-form">
         <h2>Save this perspective</h2>
